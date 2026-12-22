@@ -2,6 +2,7 @@ import { synchronize } from '@nozbe/watermelondb/sync';
 import { database } from './index';
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import { supabase } from '../lib/supabaseClient';
 import { useSyncStore } from '../store/syncStore';
 import { Logger } from '../utils/logger';
 
@@ -19,8 +20,9 @@ export async function syncDatabase() {
 
   try {
     // 🔒 SECURE TOKEN INJECTION
-    // Fetch the token freshly from secure device storage right before the network call
-    const token = await SecureStore.getItemAsync('doctor_jwt');
+    // Prefer active Supabase session token, fallback to legacy doctor_jwt key
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token || (await SecureStore.getItemAsync('doctor_jwt'));
     const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
     await synchronize({
@@ -73,5 +75,7 @@ export async function syncDatabase() {
     // Update UI state to show an offline/error warning badge
     const errorMessage = error.response?.data?.message || error.message || 'Network disconnected';
     syncStore.setSyncError(errorMessage);
+  } finally {
+    useSyncStore.getState().setSyncing(false);
   }
 }

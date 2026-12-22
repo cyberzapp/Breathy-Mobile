@@ -38,9 +38,14 @@ import ErrorModal from '../components/ui/ErrorModal';
 export default function WelcomeOnboardingScreen() {
   const c = useColors();
   const fetchProfileStatus = useAuthStore((s) => s.fetchProfileStatus);
+  const session = useAuthStore((s) => s.session);
+  const defaultName =
+    (session?.user?.user_metadata?.full_name as string | undefined) ||
+    (session?.user?.user_metadata?.name as string | undefined) ||
+    '';
 
   const [prefix, setPrefix] = useState('Dr.');
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(defaultName);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 

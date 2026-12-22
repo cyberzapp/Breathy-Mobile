@@ -2,6 +2,7 @@ module.exports = {
   expo: {
     name: 'Breathy',
     slug: 'patient',
+    scheme: 'breathy-patient',
     version: '1.1.0',
     jsEngine: 'hermes',
     orientation: 'default',
@@ -25,9 +26,9 @@ module.exports = {
       bundleIdentifier: 'com.breathy.patient',
       infoPlist: {
         NSCameraUsageDescription:
-          'Breathy needs camera access to allow video consultations with patients.',
+          'Breathy needs camera access to allow video consultations with doctors.',
         NSMicrophoneUsageDescription:
-          'Breathy needs microphone access to allow you to speak with patients during video calls.',
+          'Breathy needs microphone access to allow you to speak with doctors during video calls.',
       },
     },
     android: {

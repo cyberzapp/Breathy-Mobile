@@ -1,14 +1,25 @@
+import 'react-native-get-random-values';
 import { createMMKV } from 'react-native-mmkv';
 import * as SecureStore from 'expo-secure-store';
 
 const MMKV_KEY = 'mmkv.encryption.key';
 
+function generateSecureKey(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback only if CSPRNG polyfill is unavailable in a test environment
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`.slice(0, 32);
+}
+
 // Attempt to fetch the secure master key
 let secureKey = SecureStore.getItem(MMKV_KEY);
 
 if (!secureKey) {
-  // Generate a random 16-character string if one doesn't exist
-  secureKey = Math.random().toString(36).substring(2, 18);
+  // Generate a cryptographically secure 32-char hex key if one doesn't exist
+  secureKey = generateSecureKey();
   SecureStore.setItem(MMKV_KEY, secureKey);
 }
 

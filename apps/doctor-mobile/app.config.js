@@ -2,6 +2,7 @@ module.exports = {
   expo: {
     name: 'Breathy Doctor',
     slug: 'breathy-doctor',
+    scheme: 'breathy-doctor',
     version: '2.1.2',
     orientation: 'default',
     icon: './assets/icon.png',
@@ -46,6 +47,7 @@ module.exports = {
         'android.permission.CAMERA',
         'android.permission.RECORD_AUDIO',
         'android.permission.MODIFY_AUDIO_SETTINGS',
+        'android.permission.POST_NOTIFICATIONS',
       ],
       softwareKeyboardLayoutMode: 'resize',
     },

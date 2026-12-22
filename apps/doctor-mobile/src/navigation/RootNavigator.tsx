@@ -3,8 +3,10 @@ import { View, ActivityIndicator, StyleSheet, Text, StatusBar, Image } from 'rea
 import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Notifications from 'expo-notifications';
+import * as Linking from 'expo-linking';
 import { postMessage } from '../services/chatService';
 import { supabase } from '../lib/supabaseClient';
+import { completeOAuthFromUrl } from '../lib/oauth';
 import { useAuthStore } from '../store/authStore';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import * as SplashScreen from 'expo-splash-screen';
@@ -117,7 +119,28 @@ export default function RootNavigator() {
       }
     });
 
-    return () => subscription.unsubscribe();
+    // Handle OAuth deep links (cold start + warm return)
+    const handleOAuthUrl = async (url: string | null) => {
+      if (!url) return;
+      if (!url.includes('auth/callback') && !url.includes('code=') && !url.includes('access_token=')) {
+        return;
+      }
+      try {
+        await completeOAuthFromUrl(url);
+      } catch (err) {
+        Logger.error('OAuth callback handling failed', err, { source: 'RootNavigator' });
+      }
+    };
+
+    Linking.getInitialURL().then(handleOAuthUrl).catch(() => {});
+    const linkingSub = Linking.addEventListener('url', ({ url }) => {
+      handleOAuthUrl(url);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+      linkingSub.remove();
+    };
   }, []);
 
   useEffect(() => {

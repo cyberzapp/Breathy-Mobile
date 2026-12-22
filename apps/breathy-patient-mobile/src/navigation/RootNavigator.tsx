@@ -3,7 +3,9 @@ import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as SplashScreen from 'expo-splash-screen';
+import * as Linking from 'expo-linking';
 import { supabase } from '../lib/supabase';
+import { completeOAuthFromUrl } from '../lib/oauth';
 import { useAuthStore } from '../store/authStore';
 import LoginScreen from '../screens/auth/LoginScreen';
 import OTPVerificationScreen from '../screens/auth/OTPVerificationScreen';
@@ -108,15 +110,35 @@ export default function RootNavigator() {
       if (isMounted) {
         setSession(session);
         if (session) {
+          useAppStore.getState().setHasCompletedOnboarding(true);
           registerForPushNotificationsAsync();
         }
       }
+    });
+
+    // 3. Handle OAuth deep links (cold start + warm return)
+    const handleOAuthUrl = async (url: string | null) => {
+      if (!url) return;
+      if (!url.includes('auth/callback') && !url.includes('code=') && !url.includes('access_token=')) {
+        return;
+      }
+      try {
+        await completeOAuthFromUrl(url);
+      } catch (err) {
+        console.error('[RootNavigator] OAuth callback handling failed', err);
+      }
+    };
+
+    Linking.getInitialURL().then(handleOAuthUrl).catch(() => {});
+    const linkingSub = Linking.addEventListener('url', ({ url }) => {
+      handleOAuthUrl(url);
     });
 
     return () => {
 
       isMounted = false;
       subscription.unsubscribe();
+      linkingSub.remove();
     };
   }, [setSession]);
 

@@ -9,14 +9,13 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Alert,
   Modal,
-  Pressable,
   StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../lib/supabaseClient';
+import { signInWithGoogle } from '../lib/oauth';
 import { Screen } from '../components/Screen';
 import { posthog } from '../config/posthog';
 import { Logger } from '../utils/logger';
@@ -24,57 +23,143 @@ import { Logger } from '../utils/logger';
 // ---------------------------------------------------------------------------
 // LoginScreen
 // ---------------------------------------------------------------------------
-// Native implementation of DoctorVerificationPage.jsx
-// Two-step flow: Enter Phone Number → Enter OTP
-// Uses Supabase Auth's signInWithOtp + verifyOtp
+// Supports:
+//   1. Sign in with Google (Supabase OAuth + PKCE deep link)
+//   2. Phone Number + 6-digit SMS OTP (E.164 +91XXXXXXXXXX)
+//   3. Email ID + 6-digit Email OTP
 // ---------------------------------------------------------------------------
 
 const COUNTRY_CODE = '+91';
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RESEND_COOLDOWN_SECONDS = 30;
+
+type AuthMethod = 'phone' | 'email';
 
 export default function LoginScreen() {
   // --- State ---
-  const [step, setStep] = useState<'enter-phone' | 'enter-otp'>('enter-phone');
+  const [authMethod, setAuthMethod] = useState<AuthMethod>('phone');
+  const [step, setStep] = useState<'enter-credentials' | 'enter-otp'>('enter-credentials');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [error, setError] = useState('');
+  const [infoMessage, setInfoMessage] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
 
   const otpInputRef = useRef<TextInput>(null);
+  const isVerifyingRef = useRef(false);
 
-  // --- Auto-submit OTP when 6 digits entered ---
   useEffect(() => {
-    if (step === 'enter-otp' && otp.length === 6) {
-      executeVerification(otp);
-    }
-  }, [otp, step]);
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
-  // --- Core Logic: Send OTP ---
-  const handlePhoneSubmit = async () => {
+  const switchMethod = (method: AuthMethod) => {
+    if (method === authMethod) return;
+    setAuthMethod(method);
     setError('');
+    setInfoMessage('');
+  };
 
-    if (!/^\d{10}$/.test(phoneNumber)) {
-      setError('Please enter a valid 10-digit mobile number.');
+  // --- Core Logic: Send OTP (Phone or Email) ---
+  const handleSendOtp = async () => {
+    setError('');
+    setInfoMessage('');
+
+    if (!termsAccepted) {
+      setError('Please accept the Terms and Conditions to continue.');
       return;
+    }
+
+    if (authMethod === 'phone') {
+      if (!/^\d{10}$/.test(phoneNumber)) {
+        setError('Please enter a valid 10-digit mobile number.');
+        return;
+      }
+    } else {
+      const normalized = email.trim().toLowerCase();
+      if (!EMAIL_REGEX.test(normalized)) {
+        setError('Please enter a valid email address.');
+        return;
+      }
     }
 
     setIsLoading(true);
     try {
-      const fullPhoneNumber = `${COUNTRY_CODE.replace('+', '')}${phoneNumber.trim()}`;
+      if (authMethod === 'phone') {
+        const fullPhoneNumber = `${COUNTRY_CODE}${phoneNumber.trim()}`;
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          phone: fullPhoneNumber,
+        });
+        if (otpError) throw otpError;
+        posthog.capture('otp_requested', { method: 'phone', country_code: COUNTRY_CODE });
+      } else {
+        const normalizedEmail = email.trim().toLowerCase();
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          email: normalizedEmail,
+          options: { shouldCreateUser: true },
+        });
+        if (otpError) throw otpError;
+        posthog.capture('otp_requested', { method: 'email' });
+      }
 
-      const { error } = await supabase.auth.signInWithOtp({
-        phone: fullPhoneNumber,
-      });
-
-      if (error) throw error;
-
-      posthog.capture('otp_requested', { country_code: COUNTRY_CODE });
+      setOtp('');
       setStep('enter-otp');
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
       setTimeout(() => otpInputRef.current?.focus(), 200);
     } catch (err: any) {
-      Logger.error('OTP send failed', err, { source: 'LoginScreen' });
-      setError(err.message || 'Failed to send OTP. Please check the number.');
+      Logger.error('OTP send failed', err, { source: 'LoginScreen', authMethod });
+      setError(
+        err.message ||
+          (authMethod === 'phone'
+            ? 'Failed to send OTP. Please check the number.'
+            : 'Failed to send verification code. Please check your email.')
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // --- Core Logic: Resend OTP ---
+  const handleResendOtp = async () => {
+    if (resendCooldown > 0 || isLoading) return;
+    setError('');
+    setInfoMessage('');
+    setIsLoading(true);
+
+    try {
+      if (authMethod === 'phone') {
+        const fullPhoneNumber = `${COUNTRY_CODE}${phoneNumber.trim()}`;
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          phone: fullPhoneNumber,
+        });
+        if (otpError) throw otpError;
+      } else {
+        const normalizedEmail = email.trim().toLowerCase();
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          email: normalizedEmail,
+          options: { shouldCreateUser: true },
+        });
+        if (otpError) throw otpError;
+      }
+
+      setOtp('');
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setInfoMessage(
+        authMethod === 'email'
+          ? 'A new 6-digit code has been sent to your email.'
+          : 'A new 6-digit OTP has been sent to your mobile number.'
+      );
+    } catch (err: any) {
+      Logger.error('OTP resend failed', err, { source: 'LoginScreen', authMethod });
+      setError(err.message || 'Failed to resend OTP. Please try again.');
     } finally {
       setIsLoading(false);
     }
@@ -83,49 +168,116 @@ export default function LoginScreen() {
   // --- Core Logic: Verify OTP ---
   const executeVerification = useCallback(
     async (codeToVerify: string) => {
+      if (isVerifyingRef.current) return;
       setError('');
+      setInfoMessage('');
 
       if (!codeToVerify || codeToVerify.length !== 6) {
         setError('Please enter the 6-digit OTP.');
         return;
       }
 
+      isVerifyingRef.current = true;
       setIsLoading(true);
-      const fullPhoneNumber = `${COUNTRY_CODE.replace('+', '')}${phoneNumber.trim()}`;
 
       try {
-        const { data, error } = await supabase.auth.verifyOtp({
-          phone: fullPhoneNumber,
-          token: codeToVerify,
-          type: 'sms',
-        });
+        const verifyResult =
+          authMethod === 'email'
+            ? await supabase.auth.verifyOtp({
+                email: email.trim().toLowerCase(),
+                token: codeToVerify,
+                type: 'email',
+              })
+            : await supabase.auth.verifyOtp({
+                phone: `${COUNTRY_CODE}${phoneNumber.trim()}`,
+                token: codeToVerify,
+                type: 'sms',
+              });
 
-        if (error) throw error;
+        const { data, error: verifyError } = verifyResult;
+
+        if (verifyError) throw verifyError;
         if (!data.session || !data.user) throw new Error('Session creation failed.');
 
         posthog.identify(data.user.id, {
-          $set: { phone: data.user.phone ?? '' },
+          $set: {
+            phone: data.user.phone ?? '',
+            email: data.user.email ?? '',
+            auth_provider: authMethod,
+          },
           $set_once: { first_login_date: new Date().toISOString() },
         });
-        posthog.capture('otp_verified', { user_id: data.user.id });
+        posthog.capture('otp_verified', { user_id: data.user.id, method: authMethod });
 
-        // Session is now persisted in SecureStore by our Supabase adapter.
-        // The auth listener in RootNavigator will pick this up automatically
-        // and route the user to the correct screen.
         Logger.info('OTP verified successfully. Session established.');
       } catch (err: any) {
-        Logger.error('OTP verification failed', err, { source: 'LoginScreen' });
+        Logger.error('OTP verification failed', err, { source: 'LoginScreen', authMethod });
         setError(err.message || 'Invalid OTP. Please try again.');
         setIsLoading(false);
+      } finally {
+        isVerifyingRef.current = false;
       }
     },
-    [phoneNumber]
+    [authMethod, email, phoneNumber]
   );
+
+  // --- Auto-submit OTP when 6 digits entered ---
+  useEffect(() => {
+    if (step === 'enter-otp' && otp.length === 6) {
+      executeVerification(otp);
+    }
+  }, [otp, step, executeVerification]);
+
+  // --- Core Logic: Google Sign-In ---
+  const handleGoogleSignIn = async () => {
+    setError('');
+    setInfoMessage('');
+
+    if (!termsAccepted) {
+      setIsTermsModalOpen(true);
+      setError('Please accept the Terms and Conditions before signing in.');
+      return;
+    }
+
+    setIsGoogleLoading(true);
+    try {
+      const result = await signInWithGoogle();
+      if (result.status === 'success') {
+        posthog.identify(result.user.id, {
+          $set: {
+            email: result.user.email ?? '',
+            phone: result.user.phone ?? '',
+            auth_provider: 'google',
+          },
+          $set_once: { first_login_date: new Date().toISOString() },
+        });
+        posthog.capture('google_login_completed', { user_id: result.user.id });
+        Logger.info('Google sign-in completed. Session established.');
+      }
+    } catch (err: any) {
+      Logger.error('Google sign-in failed', err, { source: 'LoginScreen' });
+      setError(err.message || 'Google sign-in failed. Please try again.');
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  };
 
   const handleAcceptTerms = () => {
     setTermsAccepted(true);
+    setError('');
     setIsTermsModalOpen(false);
   };
+
+  const isSendDisabled =
+    !termsAccepted ||
+    isLoading ||
+    isGoogleLoading ||
+    (authMethod === 'phone'
+      ? phoneNumber.length < 10
+      : !EMAIL_REGEX.test(email.trim().toLowerCase()));
+
+  const destinationLabel =
+    authMethod === 'email' ? email.trim().toLowerCase() : `${COUNTRY_CODE} ${phoneNumber}`;
 
   // --- Render ---
   return (
@@ -147,7 +299,7 @@ export default function LoginScreen() {
 
             <Text style={styles.title}>Doctor Verification</Text>
             <Text style={styles.subtitle}>
-              This is not for booking an appointment.{'\n'}Your number will be kept private.
+              This is not for booking an appointment.{'\n'}Your details will be kept private.
             </Text>
 
             {/* Error Banner */}
@@ -158,25 +310,135 @@ export default function LoginScreen() {
               </View>
             )}
 
-            {/* STEP 1: Phone Number Entry */}
-            {step === 'enter-phone' && (
+            {/* Info Banner */}
+            {infoMessage !== '' && (
+              <View style={styles.infoBanner}>
+                <Ionicons name="checkmark-circle" size={18} color="#16a34a" />
+                <Text style={styles.infoText}>{infoMessage}</Text>
+              </View>
+            )}
+
+            {/* STEP 1: Credential Entry */}
+            {step === 'enter-credentials' && (
               <View style={styles.formSection}>
-                <Text style={styles.inputLabel}>Mobile Number</Text>
-                <View style={styles.phoneInputRow}>
-                  <View style={styles.countryCodeBox}>
-                    <Text style={styles.countryCodeText}>{COUNTRY_CODE}</Text>
-                  </View>
-                  <TextInput
-                    style={styles.phoneInput}
-                    placeholder="Enter 10-digit number"
-                    placeholderTextColor="#a0aec0"
-                    keyboardType="number-pad"
-                    maxLength={10}
-                    value={phoneNumber}
-                    onChangeText={(val) => setPhoneNumber(val.replace(/\D/g, ''))}
-                    autoFocus
-                  />
+                {/* Google Sign-In */}
+                <TouchableOpacity
+                  style={[
+                    styles.googleButton,
+                    (isGoogleLoading || isLoading) && styles.googleButtonDisabled,
+                  ]}
+                  onPress={handleGoogleSignIn}
+                  disabled={isGoogleLoading || isLoading}
+                  activeOpacity={0.8}
+                  testID="doctor-google-signin-button"
+                >
+                  {isGoogleLoading ? (
+                    <ActivityIndicator size="small" color={TEAL} />
+                  ) : (
+                    <>
+                      <Ionicons name="logo-google" size={20} color="#EA4335" />
+                      <Text style={styles.googleButtonText}>Continue with Google</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+
+                {/* Divider */}
+                <View style={styles.dividerRow}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>or sign in with OTP</Text>
+                  <View style={styles.dividerLine} />
                 </View>
+
+                {/* Method Selector */}
+                <View style={styles.segmentedControl}>
+                  <TouchableOpacity
+                    style={[
+                      styles.segmentButton,
+                      authMethod === 'phone' && styles.segmentButtonActive,
+                    ]}
+                    onPress={() => switchMethod('phone')}
+                    disabled={isLoading || isGoogleLoading}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons
+                      name="call-outline"
+                      size={16}
+                      color={authMethod === 'phone' ? TEAL_DARK : '#64748b'}
+                    />
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        authMethod === 'phone' && styles.segmentTextActive,
+                      ]}
+                    >
+                      Phone
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.segmentButton,
+                      authMethod === 'email' && styles.segmentButtonActive,
+                    ]}
+                    onPress={() => switchMethod('email')}
+                    disabled={isLoading || isGoogleLoading}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons
+                      name="mail-outline"
+                      size={16}
+                      color={authMethod === 'email' ? TEAL_DARK : '#64748b'}
+                    />
+                    <Text
+                      style={[
+                        styles.segmentText,
+                        authMethod === 'email' && styles.segmentTextActive,
+                      ]}
+                    >
+                      Email OTP
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {authMethod === 'phone' ? (
+                  <>
+                    <Text style={styles.inputLabel}>Mobile Number</Text>
+                    <View style={styles.phoneInputRow}>
+                      <View style={styles.countryCodeBox}>
+                        <Text style={styles.countryCodeText}>{COUNTRY_CODE}</Text>
+                      </View>
+                      <TextInput
+                        style={styles.phoneInput}
+                        placeholder="Enter 10-digit number"
+                        placeholderTextColor="#a0aec0"
+                        keyboardType="number-pad"
+                        maxLength={10}
+                        value={phoneNumber}
+                        onChangeText={(val) => setPhoneNumber(val.replace(/\D/g, ''))}
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.inputLabel}>Email Address</Text>
+                    <View style={styles.phoneInputRow}>
+                      <View style={styles.emailIconBox}>
+                        <Ionicons name="mail-outline" size={18} color="#94a3b8" />
+                      </View>
+                      <TextInput
+                        style={styles.phoneInput}
+                        placeholder="doctor@clinic.com"
+                        placeholderTextColor="#a0aec0"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                        value={email}
+                        onChangeText={setEmail}
+                      />
+                    </View>
+                  </>
+                )}
 
                 {/* Terms Checkbox */}
                 <TouchableOpacity
@@ -208,17 +470,18 @@ export default function LoginScreen() {
                 <TouchableOpacity
                   style={[
                     styles.primaryButton,
-                    (!termsAccepted || isLoading || phoneNumber.length < 10) &&
-                      styles.primaryButtonDisabled,
+                    isSendDisabled && styles.primaryButtonDisabled,
                   ]}
-                  onPress={handlePhoneSubmit}
-                  disabled={!termsAccepted || isLoading || phoneNumber.length < 10}
+                  onPress={handleSendOtp}
+                  disabled={isSendDisabled}
                   activeOpacity={0.8}
                 >
                   {isLoading ? (
                     <ActivityIndicator size="small" color="#ffffff" />
                   ) : (
-                    <Text style={styles.primaryButtonText}>Send OTP</Text>
+                    <Text style={styles.primaryButtonText}>
+                      {authMethod === 'phone' ? 'Send OTP' : 'Send Email OTP'}
+                    </Text>
                   )}
                 </TouchableOpacity>
               </View>
@@ -228,10 +491,8 @@ export default function LoginScreen() {
             {step === 'enter-otp' && (
               <View style={styles.formSection}>
                 <Text style={styles.otpPrompt}>
-                  Enter the code sent to{' '}
-                  <Text style={styles.otpPhoneHighlight}>
-                    {COUNTRY_CODE} {phoneNumber}
-                  </Text>
+                  Enter the 6-digit code sent to{'\n'}
+                  <Text style={styles.otpPhoneHighlight}>{destinationLabel}</Text>
                 </Text>
 
                 <TextInput
@@ -243,8 +504,8 @@ export default function LoginScreen() {
                   maxLength={6}
                   value={otp}
                   onChangeText={(val) => setOtp(val.replace(/\D/g, ''))}
-                  textContentType="oneTimeCode" // iOS auto-fill from SMS
-                  autoComplete="sms-otp" // Android auto-fill from SMS
+                  textContentType="oneTimeCode"
+                  autoComplete={authMethod === 'phone' ? 'sms-otp' : 'one-time-code'}
                 />
 
                 {/* Verify Button */}
@@ -264,16 +525,37 @@ export default function LoginScreen() {
                   )}
                 </TouchableOpacity>
 
-                {/* Change Number Link */}
+                {/* Resend OTP */}
+                <View style={styles.resendRow}>
+                  <Text style={styles.resendLabel}>Didn't receive code?</Text>
+                  <TouchableOpacity
+                    onPress={handleResendOtp}
+                    disabled={isLoading || resendCooldown > 0}
+                  >
+                    <Text
+                      style={[
+                        styles.resendLink,
+                        resendCooldown > 0 && styles.resendLinkDisabled,
+                      ]}
+                    >
+                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+
+                {/* Change Credential Link */}
                 <TouchableOpacity
                   style={styles.changeNumberButton}
                   onPress={() => {
-                    setStep('enter-phone');
+                    setStep('enter-credentials');
                     setOtp('');
                     setError('');
+                    setInfoMessage('');
                   }}
                 >
-                  <Text style={styles.changeNumberText}>Change Number</Text>
+                  <Text style={styles.changeNumberText}>
+                    {authMethod === 'email' ? 'Change Email' : 'Change Number'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -305,47 +587,48 @@ function TermsModal({
 }) {
   return (
     <Modal visible={visible} animationType="slide" transparent>
-    <Screen isModal={true} style={{ backgroundColor: '#f4f4f4' }}>
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          <Text style={styles.modalTitle}>Terms and Conditions</Text>
+      <Screen isModal={true} style={{ backgroundColor: '#f4f4f4' }}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Terms and Conditions</Text>
 
-          <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
-            <Text style={styles.modalBody}>
-              Welcome to Breathy. By using our platform, you agree to the following terms:
-            </Text>
-            <Text style={styles.modalSectionTitle}>1. Data Collection and Usage</Text>
-            <Text style={styles.modalBody}>
-              To provide personalized recommendations and improve our services, we will
-              securely collect data about your usage patterns, location, and behavior. Your
-              data is our top priority, and we use highly secure data centers to protect it.
-            </Text>
-            <Text style={styles.modalSectionTitle}>2. Verification</Text>
-            <Text style={styles.modalBody}>
-              You agree to receive SMS messages for verification purposes. We may also use
-              location services to ensure the security of your account.
-            </Text>
-            <Text style={styles.modalSectionTitle}>3. User Responsibility</Text>
-            <Text style={styles.modalBody}>
-              You are responsible for maintaining the confidentiality of your account and for
-              all activities that occur under your account.
-            </Text>
-            <Text style={[styles.modalBody, { marginTop: 16 }]}>
-              Our team is relentlessly working to serve you best and ensure your data is safe.
-            </Text>
-          </ScrollView>
+            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalBody}>
+                Welcome to Breathy. By using our platform, you agree to the following terms:
+              </Text>
+              <Text style={styles.modalSectionTitle}>1. Data Collection and Usage</Text>
+              <Text style={styles.modalBody}>
+                To provide personalized recommendations and improve our services, we will
+                securely collect data about your usage patterns, location, and behavior. Your
+                data is our top priority, and we use highly secure data centers to protect it.
+              </Text>
+              <Text style={styles.modalSectionTitle}>2. Verification</Text>
+              <Text style={styles.modalBody}>
+                You agree to receive SMS or email verification messages for authentication
+                purposes. We may also use location services to ensure the security of your
+                account.
+              </Text>
+              <Text style={styles.modalSectionTitle}>3. User Responsibility</Text>
+              <Text style={styles.modalBody}>
+                You are responsible for maintaining the confidentiality of your account and for
+                all activities that occur under your account.
+              </Text>
+              <Text style={[styles.modalBody, { marginTop: 16 }]}>
+                Our team is relentlessly working to serve you best and ensure your data is safe.
+              </Text>
+            </ScrollView>
 
-          <View style={styles.modalActions}>
-            <TouchableOpacity style={styles.modalDeclineButton} onPress={onClose}>
-              <Text style={styles.modalDeclineText}>Decline</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.modalAcceptButton} onPress={onAccept}>
-              <Text style={styles.modalAcceptText}>Accept</Text>
-            </TouchableOpacity>
+            <View style={styles.modalActions}>
+              <TouchableOpacity style={styles.modalDeclineButton} onPress={onClose}>
+                <Text style={styles.modalDeclineText}>Decline</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalAcceptButton} onPress={onAccept}>
+                <Text style={styles.modalAcceptText}>Accept</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
-      </View>
-    </Screen>
+      </Screen>
     </Modal>
   );
 }
@@ -369,7 +652,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 24,
-    paddingVertical: 40,
+    paddingVertical: 32,
   },
 
   // --- Card ---
@@ -378,10 +661,9 @@ const styles = StyleSheet.create({
     maxWidth: 400,
     backgroundColor: '#ffffff',
     borderRadius: 20,
-    paddingHorizontal: 28,
-    paddingVertical: 36,
+    paddingHorizontal: 24,
+    paddingVertical: 32,
     alignItems: 'center',
-    // Shadow
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.08,
@@ -413,7 +695,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
 
-  // --- Error ---
+  // --- Error & Info ---
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -430,11 +712,98 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#dc2626',
   },
+  infoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f0fdf4',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginTop: 12,
+    width: '100%',
+    gap: 8,
+  },
+  infoText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#16a34a',
+  },
 
   // --- Form ---
   formSection: {
     width: '100%',
-    marginTop: 20,
+    marginTop: 16,
+  },
+  googleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#e2e8f0',
+    backgroundColor: '#f8fafc',
+  },
+  googleButtonDisabled: {
+    opacity: 0.6,
+  },
+  googleButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#1e293b',
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    marginVertical: 16,
+    gap: 10,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#e2e8f0',
+  },
+  dividerText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#94a3b8',
+  },
+  segmentedControl: {
+    flexDirection: 'row',
+    width: '100%',
+    backgroundColor: '#f1f5f9',
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
+    marginBottom: 16,
+  },
+  segmentButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 9,
+    gap: 6,
+  },
+  segmentButtonActive: {
+    backgroundColor: '#ffffff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#64748b',
+  },
+  segmentTextActive: {
+    color: '#0f172a',
   },
   inputLabel: {
     fontSize: 13,
@@ -463,6 +832,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#334155',
   },
+  emailIconBox: {
+    paddingLeft: 14,
+  },
   phoneInput: {
     flex: 1,
     paddingHorizontal: 14,
@@ -475,7 +847,7 @@ const styles = StyleSheet.create({
   termsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 18,
     gap: 10,
   },
   checkbox: {
@@ -503,7 +875,7 @@ const styles = StyleSheet.create({
 
   // --- Button ---
   primaryButton: {
-    marginTop: 24,
+    marginTop: 20,
     backgroundColor: TEAL,
     paddingVertical: 15,
     borderRadius: 12,
@@ -544,8 +916,27 @@ const styles = StyleSheet.create({
     letterSpacing: 12,
     color: '#1e293b',
   },
+  resendRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 18,
+    gap: 8,
+  },
+  resendLabel: {
+    fontSize: 14,
+    color: '#64748b',
+  },
+  resendLink: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: TEAL,
+  },
+  resendLinkDisabled: {
+    color: '#94a3b8',
+  },
   changeNumberButton: {
-    marginTop: 16,
+    marginTop: 14,
     alignItems: 'center',
   },
   changeNumberText: {

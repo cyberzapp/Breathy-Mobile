@@ -15,8 +15,12 @@ import { useAuthStore } from '../../store/authStore';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useColors } from '../../hooks/useColors';
 
-const PATIENT_WEB_URL = process.env.EXPO_PUBLIC_PATIENT_WEB_URL || 'https://breathy.in';
-const SUPABASE_STORAGE_KEY = process.env.EXPO_PUBLIC_SUPABASE_STORAGE_KEY || 'sb-uquprmicrpkubvjksbve-auth-token';
+const PATIENT_WEB_URL =
+  process.env.EXPO_PUBLIC_PATIENT_WEB_URL ||
+  process.env.EXPO_PUBLIC_WEB_URL ||
+  'https://breathy.in';
+const SUPABASE_STORAGE_KEY =
+  process.env.EXPO_PUBLIC_SUPABASE_STORAGE_KEY || 'sb-uquprmicrpkubvjksbve-auth-token';
 
 type SectionWebViewParams = {
   SectionWebView: {
@@ -65,11 +69,13 @@ export default function SectionWebViewScreen() {
 
     // We inject the session into localStorage and also as a cookie for maximum compatibility
     // We also set a global flag so the web app knows it is running inside the native wrapper
+    const safeSessionLiteral = JSON.stringify(sessionPayload);
+    const safeStorageKeyLiteral = JSON.stringify(SUPABASE_STORAGE_KEY);
     return `
       (function() {
         try {
-          var sessionData = '${sessionPayload.replace(/'/g, "\\'")}';
-          var storageKey = '${SUPABASE_STORAGE_KEY}';
+          var sessionData = ${safeSessionLiteral};
+          var storageKey = ${safeStorageKeyLiteral};
           
           // 1. Set localStorage
           window.localStorage.setItem(storageKey, sessionData);
@@ -143,6 +149,7 @@ export default function SectionWebViewScreen() {
         javaScriptEnabled
         domStorageEnabled
         allowsInlineMediaPlayback
+        originWhitelist={['https://*']}
         onNavigationStateChange={(navState) => setCanGoBack(navState.canGoBack)}
         injectedJavaScriptBeforeContentLoaded={buildInjectedJS()}
         injectedJavaScript={buildInjectedJS()} // Run again after load to be sure

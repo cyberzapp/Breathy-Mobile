@@ -1,5 +1,6 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import apiClient from '../lib/apiClient';
 import { Logger } from '../utils/logger';
@@ -44,8 +45,20 @@ export async function registerForPushNotificationsAsync() {
   }
 
   try {
+    const projectId =
+      process.env.EXPO_PUBLIC_PROJECT_ID ||
+      Constants.expoConfig?.extra?.eas?.projectId ||
+      Constants.easConfig?.projectId;
+
+    if (!projectId) {
+      Logger.warn('EAS projectId missing; skipping Expo push token registration', {
+        source: 'usePushNotifications',
+      });
+      return;
+    }
+
     const tokenData = await Notifications.getExpoPushTokenAsync({
-      projectId: process.env.EXPO_PUBLIC_PROJECT_ID, 
+      projectId,
     });
 
     // 🚀 Calling your EXACT existing endpoint and variables

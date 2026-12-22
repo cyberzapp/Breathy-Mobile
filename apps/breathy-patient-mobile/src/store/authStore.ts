@@ -96,10 +96,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       // --- CASE 2: Profile exists but name is invalid ---
-      // Web checks: full_name exists AND full_name !== user.phone
+      // Web checks: full_name exists AND full_name !== user.phone / user.email
+      const userEmail = get().session?.user?.email;
+      const trimmedName = patientProfile.full_name?.trim() || '';
       const hasValidName =
-        patientProfile.full_name &&
-        patientProfile.full_name !== userPhone;
+        Boolean(trimmedName) &&
+        (!userPhone || trimmedName !== userPhone) &&
+        (!userEmail || trimmedName !== userEmail);
 
       if (!hasValidName) {
         console.log('[AuthStore] Profile exists but name is invalid. Onboarding required.');
@@ -142,11 +145,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       throw new Error('No authenticated user for onboarding.');
     }
 
-    // Call the backend's claim endpoint — same as web's claimPatientProfile()
+    // Call the backend's claim endpoint — backend derives userId from Bearer JWT
+    const avatarUrl =
+      (session.user.user_metadata?.avatar_url as string | undefined) ||
+      (session.user.user_metadata?.picture as string | undefined) ||
+      undefined;
     const profile = (await claimPatientProfile({
-      userId: session.user.id,
       fullName,
-      phone: session.user.phone || '',
+      phone: session.user.phone || undefined,
+      email: session.user.email || undefined,
+      profilePhotoUrl: avatarUrl,
     })) as unknown as PatientProfile;
 
     set({

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabaseClient';
-import { cacheProfile, getCachedProfile } from '../services/offlineCacheService';
+import { cacheProfile, clearAllCaches, getCachedProfile } from '../services/offlineCacheService';
 import { registerForPushNotificationsAsync } from '../lib/notifications';
 import { registerDeviceToken, unregisterDeviceToken } from '../services/notificationService';
 import { posthog } from '../config/posthog';
@@ -147,6 +147,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       posthog.capture('user_signed_out');
       posthog.reset();
+      await clearAllCaches();
       await supabase.auth.signOut();
       set({
         session: null,

@@ -75,11 +75,13 @@ export default function WebViewScreen() {
       user: session.user,
     });
 
+    const safeSessionLiteral = JSON.stringify(sessionPayload);
+    const safeStorageKeyLiteral = JSON.stringify(SUPABASE_STORAGE_KEY);
     return `
       (function() {
         try {
           // Inject session into web app's localStorage
-          window.localStorage.setItem('${SUPABASE_STORAGE_KEY}', '${sessionPayload.replace(/'/g, "\\'")}');
+          window.localStorage.setItem(${safeStorageKeyLiteral}, ${safeSessionLiteral});
           
           // Signal to the web app that we are inside a native container
           window.isNativeApp = true;

@@ -79,10 +79,12 @@ export default function SectionWebViewScreen() {
       user: session.user,
     });
 
+    const safeSessionLiteral = JSON.stringify(sessionPayload);
+    const safeStorageKeyLiteral = JSON.stringify(SUPABASE_STORAGE_KEY);
     return `
       (function() {
         try {
-          window.localStorage.setItem('${SUPABASE_STORAGE_KEY}', '${sessionPayload.replace(/'/g, "\\'")}');
+          window.localStorage.setItem(${safeStorageKeyLiteral}, ${safeSessionLiteral});
           window.isNativeApp = true;
           window.dispatchEvent(new Event('native'));
           window.postMessage({ type: 'SET_NATIVE_MODE', isNative: true }, '*');

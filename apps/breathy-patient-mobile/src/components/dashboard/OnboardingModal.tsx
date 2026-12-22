@@ -24,8 +24,13 @@ import { useAuthStore } from '../../store/authStore';
 export default function OnboardingModal() {
   const c = useColors();
   const completeOnboarding = useAuthStore((state) => state.completeOnboarding);
+  const session = useAuthStore((state) => state.session);
+  const defaultName =
+    (session?.user?.user_metadata?.full_name as string | undefined) ||
+    (session?.user?.user_metadata?.name as string | undefined) ||
+    '';
 
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(defaultName);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
 

@@ -3,3 +3,16 @@ implementation_plan.md
 Database_schema.txt
 Database_schema.md
 BREATHY_OS.md
+
+# Security & local artifacts
+.env
+.env*.local
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*firebase-adminsdk*.json
+bugreport-*.zip
+node_modules/

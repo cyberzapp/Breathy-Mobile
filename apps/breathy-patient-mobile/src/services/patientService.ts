@@ -93,9 +93,11 @@ export const getPublicClinicProfile = async (shortId: string) => {
 // ---------------------------------------------------------------------------
 
 export const claimPatientProfile = async (data: {
-  userId: string;
+  userId?: string;
   fullName: string;
-  phone: string;
+  phone?: string;
+  email?: string;
+  profilePhotoUrl?: string;
 }) => {
   return apiClient.post('/api/patient-data/profile/claim', data);
 };
