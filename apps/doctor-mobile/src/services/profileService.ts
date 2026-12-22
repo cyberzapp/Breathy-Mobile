@@ -2,7 +2,13 @@ import apiClient from '../lib/apiClient';
 import { isFuzzyMatch } from '../utils/stringDiff';
 import { Logger } from '../utils/logger';
 
-export const createDoctorProfile = (profileData: { prefix: string; fullName: string }) => {
+export const createDoctorProfile = (profileData: {
+  prefix: string;
+  fullName: string;
+  phone_no?: string | null;
+  email?: string | null;
+  profile_photo_url?: string | null;
+}) => {
   return apiClient.post('/api/doctors/me/profile', profileData);
 };
 /** Update doctor profile fields (about, education, awards, etc.) */

@@ -17,6 +17,9 @@ import { Logger } from '../utils/logger';
 export interface ProfileStatus {
   id?: string;
   full_name?: string;
+  prefix?: string;
+  phone_no?: string | null;
+  email?: string | null;
   profile_status: string;
   profile_photo_url?: string;
   has_completed_tour?: boolean;
@@ -87,6 +90,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         posthog.identify(user.id, {
           $set: {
             name: data.full_name,
+            email: data.email || user.email || null,
+            phone: data.phone_no || user.phone || null,
             profile_status: data.profile_status,
           },
         });

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, ActivityIndicator, StyleSheet, Text, StatusBar, Image } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text, StatusBar, Image, TouchableOpacity } from 'react-native';
 import { NavigationContainer, DefaultTheme, DarkTheme, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as Notifications from 'expo-notifications';
@@ -72,6 +72,7 @@ export default function RootNavigator() {
   const error = useAuthStore((s) => s.error);
   const setSession = useAuthStore((s) => s.setSession);
   const fetchProfileStatus = useAuthStore((s) => s.fetchProfileStatus);
+  const signOut = useAuthStore((s) => s.signOut);
   const posthog = usePostHog();
   const routeNameRef = useRef<string | undefined>(undefined);
 
@@ -107,9 +108,38 @@ export default function RootNavigator() {
   }, []);
 
   useEffect(() => {
+    let isMounted = true;
+
+    // Initial session bootstrap with safety timeout so splash never hangs
+    const initSession = async () => {
+      try {
+        const res = (await Promise.race([
+          supabase.auth.getSession(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Auth timeout')), 3000)),
+        ])) as { data?: { session?: any } };
+
+        if (isMounted && useAuthStore.getState().isLoading) {
+          const initialSession = res?.data?.session ?? null;
+          setSession(initialSession);
+          if (initialSession) {
+            fetchProfileStatus();
+            registerForPushNotificationsAsync();
+          }
+        }
+      } catch (err) {
+        Logger.warn('Initial auth check timed out or failed', { source: 'RootNavigator' });
+        if (isMounted && useAuthStore.getState().isLoading) {
+          setSession(null);
+        }
+      }
+    };
+
+    initSession();
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
       Logger.info(`🔐 [Auth] State changed: ${_event}`);
       setSession(session);
 
@@ -138,6 +168,7 @@ export default function RootNavigator() {
     });
 
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
       linkingSub.remove();
     };
@@ -146,12 +177,13 @@ export default function RootNavigator() {
   useEffect(() => {
     // Only hide splash screen when we are 100% ready to show a screen
     // This prevents the "white flash" or "white screen" issue.
-    const isReady = !isLoading && (!session || (profileStatus !== null && !isProfileLoading));
+    const isReady =
+      !isLoading && (!session || ((profileStatus !== null || !!error) && !isProfileLoading));
 
     if (isReady) {
       SplashScreen.hideAsync().catch(() => { });
     }
-  }, [isLoading, isProfileLoading, session, profileStatus]);
+  }, [isLoading, isProfileLoading, session, profileStatus, error]);
 
   useEffect(() => {
     if (!lastNotificationResponse) return;
@@ -198,6 +230,37 @@ export default function RootNavigator() {
         />
         <ActivityIndicator size="small" color="#14b8a6" style={{ marginTop: 20 }} />
         <Text style={styles.loadingText}>Initializing Breathy...</Text>
+      </View>
+    );
+  }
+
+  // If authenticated but profile fetch errored with no offline cache, offer Retry/Sign Out
+  // instead of misrouting an approved doctor into onboarding.
+  if (session && !profileStatus && error) {
+    return (
+      <View style={styles.loadingContainer}>
+        <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+        <Image
+          source={require('../../assets/breathy_logo.png')}
+          style={styles.logoImage}
+          resizeMode="contain"
+        />
+        <Text style={styles.errorTitle}>Unable to load your profile</Text>
+        <Text style={styles.errorSubtitle}>{error}</Text>
+        <TouchableOpacity
+          style={styles.retryBtn}
+          onPress={() => fetchProfileStatus()}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.retryBtnText}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.signOutLink}
+          onPress={() => signOut()}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.signOutLinkText}>Sign Out</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -300,5 +363,41 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#64748b',
     letterSpacing: 0.5,
+  },
+  errorTitle: {
+    marginTop: 20,
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#1e293b',
+    textAlign: 'center',
+  },
+  errorSubtitle: {
+    marginTop: 8,
+    paddingHorizontal: 32,
+    fontSize: 13,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  retryBtn: {
+    marginTop: 24,
+    backgroundColor: '#14b8a6',
+    paddingHorizontal: 32,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  retryBtnText: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  signOutLink: {
+    marginTop: 14,
+    padding: 8,
+  },
+  signOutLinkText: {
+    color: '#ef4444',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

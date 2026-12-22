@@ -31,7 +31,7 @@ import { Logger } from '../utils/logger';
 
 const COUNTRY_CODE = '+91';
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const RESEND_COOLDOWN_SECONDS = 30;
+const RESEND_COOLDOWN_SECONDS = 60;
 
 type AuthMethod = 'phone' | 'email';
 

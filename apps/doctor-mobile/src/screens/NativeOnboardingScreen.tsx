@@ -21,14 +21,21 @@ import {
   searchMedicalCouncils,
 } from '../services/profileService';
 import { useOnboardingSubmit } from '../hooks/useOnboardingSubmit';
+import { useAuthStore } from '../store/authStore';
+import {
+  extractIndianLocalPhone,
+  normalizeDoctorPhone,
+  splitDoctorPrefix,
+} from '../utils/phone';
 import ErrorModal from '../components/ui/ErrorModal';
 import WarningModal from '../components/ui/WarningModal';
 
 // --- Sub-components (Memoized for performance) ---
 
 const PersonalDetailsSection = React.memo(({
-  c, fullName, setFullName, experience, setExperience, gender, setGender, isSubmitting
+  c, fullName, setFullName, phoneNo, setPhoneNo, experience, setExperience, gender, setGender, isSubmitting
 }: any) => {
+  const phoneCheck = normalizeDoctorPhone(phoneNo);
   return (
     <View style={[styles.section, { backgroundColor: c.card, borderColor: c.borderMedium }]}>
       <Text style={[styles.sectionTitle, { color: c.text }]}>1. Personal Details</Text>
@@ -44,6 +51,39 @@ const PersonalDetailsSection = React.memo(({
           editable={!isSubmitting}
         />
         {fullName.length > 2 && <Ionicons name="checkmark-circle" size={20} color="#10b981" />}
+      </View>
+
+      {/* Optional Mobile Number (No OTP Required) */}
+      <View
+        style={[
+          styles.phoneInputWrapper,
+          {
+            borderColor:
+              phoneNo.length === 10
+                ? '#10b981'
+                : phoneNo.length > 0 && phoneCheck.error
+                ? c.error
+                : '#e2e8f0',
+            backgroundColor: phoneNo.length === 10 ? '#ecfdf5' : '#f8fafc',
+          },
+        ]}
+      >
+        <View style={styles.phonePrefixBox}>
+          <Text style={[styles.phonePrefixText, { color: c.text }]}>+91</Text>
+        </View>
+        <TextInput
+          style={[styles.input, { color: c.text, paddingLeft: 12 }]}
+          placeholder="Mobile Number (Optional, no OTP)"
+          placeholderTextColor={c.textTertiary}
+          keyboardType="phone-pad"
+          maxLength={10}
+          value={phoneNo}
+          onChangeText={(val) => setPhoneNo(val.replace(/\D/g, ''))}
+          editable={!isSubmitting}
+        />
+        {phoneNo.length === 10 && (
+          <Ionicons name="checkmark-circle" size={20} color="#10b981" style={{ marginRight: 12 }} />
+        )}
       </View>
 
       <View style={styles.row}>
@@ -277,8 +317,21 @@ export default function NativeOnboardingScreen() {
     };
   }, [keyboardHeight]);
 
+  // Prefill from existing profile or OAuth session metadata
+  const profileStatus = useAuthStore((s) => s.profileStatus);
+  const session = useAuthStore((s) => s.session);
+  const rawOAuthName =
+    (session?.user?.user_metadata?.full_name as string | undefined) ||
+    (session?.user?.user_metadata?.name as string | undefined) ||
+    '';
+  const initialFullName =
+    profileStatus?.full_name || splitDoctorPrefix(rawOAuthName).name || '';
+  // Preserve DB value as-is (WelcomeOnboardingScreen already prefills session.user.phone on creation)
+  const initialPhone = extractIndianLocalPhone(profileStatus?.phone_no);
+
   // Form State
-  const [fullName, setFullName] = useState('');
+  const [fullName, setFullName] = useState(initialFullName);
+  const [phoneNo, setPhoneNo] = useState(initialPhone);
   const [gender, setGender] = useState('other');
   const [experience, setExperience] = useState('');
   const [degrees, setDegrees] = useState<any[]>([]);
@@ -287,9 +340,11 @@ export default function NativeOnboardingScreen() {
   const [medicalCouncil, setMedicalCouncil] = useState('');
   const [medicalCouncilId, setMedicalCouncilId] = useState<string | null>(null);
 
-  // Validation
+  // Validation (phoneNo is optional, but if entered must be valid)
+  const isPhoneValid = !normalizeDoctorPhone(phoneNo).error;
   const isValid =
     fullName.trim().length > 2 &&
+    isPhoneValid &&
     experience.trim().length > 0 &&
     degrees.length > 0 &&
     specialties.length > 0 &&
@@ -300,6 +355,7 @@ export default function NativeOnboardingScreen() {
     await submitProfile(
       {
         fullName,
+        phoneNo,
         gender,
         experience,
         degrees,
@@ -334,6 +390,8 @@ export default function NativeOnboardingScreen() {
             c={c}
             fullName={fullName}
             setFullName={setFullName}
+            phoneNo={phoneNo}
+            setPhoneNo={setPhoneNo}
             experience={experience}
             setExperience={setExperience}
             gender={gender}
@@ -468,6 +526,27 @@ const styles = StyleSheet.create({
   },
   inputIcon: {
     marginRight: 12,
+  },
+  phoneInputWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 52,
+    borderWidth: 1,
+    borderRadius: 12,
+    marginTop: 14,
+    overflow: 'hidden',
+  },
+  phonePrefixBox: {
+    paddingHorizontal: 14,
+    height: '100%',
+    justifyContent: 'center',
+    borderRightWidth: 1,
+    borderRightColor: '#e2e8f0',
+    backgroundColor: '#f1f5f9',
+  },
+  phonePrefixText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
   input: {
     flex: 1,

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -15,11 +15,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useColors } from '../../hooks/useColors';
 import { useAuthStore } from '../../store/authStore';
 import { useNavigation } from '@react-navigation/native';
-import SharedHeader from '../../components/SharedHeader';
 import {
   searchMedicalCouncils,
   updateAdditionalDetails,
 } from '../../services/profileService';
+import { extractIndianLocalPhone, normalizeDoctorPhone } from '../../utils/phone';
 import AsyncAutocomplete from '../../components/ui/AsyncAutocomplete';
 import SuccessModal from '../../components/ui/SuccessModal';
 import ErrorModal from '../../components/ui/ErrorModal';
@@ -31,14 +31,14 @@ export default function AdditionalDetailsSettingsScreen() {
   const fetchProfileStatus = useAuthStore((s) => s.fetchProfileStatus);
 
   const [city, setCity] = useState(profileStatus?.city || '');
-  const initialPhone = profileStatus?.phone_no ? profileStatus.phone_no.replace('+91', '').replace(/ /g, '') : '';
+  const initialPhone = extractIndianLocalPhone(profileStatus?.phone_no);
   const [phoneNo, setPhoneNo] = useState(initialPhone);
   const [email, setEmail] = useState(profileStatus?.email || '');
   const [registrationYear, setRegistrationYear] = useState(
     profileStatus?.registration_year ? profileStatus.registration_year.toString() : ''
   );
 
-  // For autocomplete, if there's no pre-fetched council name in profileStatus, 
+  // For autocomplete, if there's no pre-fetched council name in profileStatus,
   // we leave the text blank or show 'Saved Council' if council_id exists.
   const [medicalCouncilText, setMedicalCouncilText] = useState(
     profileStatus?.council_id ? 'Saved Council' : ''
@@ -52,12 +52,24 @@ export default function AdditionalDetailsSettingsScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const handleSave = async () => {
+    const phoneCheck = normalizeDoctorPhone(phoneNo);
+    if (phoneCheck.error) {
+      setErrorMessage(phoneCheck.error);
+      return;
+    }
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setErrorMessage('Please enter a valid email address, or leave it blank.');
+      return;
+    }
+
     setIsSaving(true);
     try {
       const payload = {
-        city: city.trim(),
-        phone_no: phoneNo ? `+91 ${phoneNo.trim()}` : '',
-        email: email.trim(),
+        city: city.trim() || null,
+        phone_no: phoneCheck.value,
+        email: trimmedEmail || null,
         registration_year: registrationYear ? parseInt(registrationYear, 10) : null,
         council_id: medicalCouncilId || null,
       };
@@ -70,15 +82,26 @@ export default function AdditionalDetailsSettingsScreen() {
       setShowSuccess(true);
     } catch (error: any) {
       console.error('Error saving additional details:', error);
-      setErrorMessage('Failed to save details. Please try again later.');
+      setErrorMessage(error?.message || 'Failed to save details. Please try again later.');
     } finally {
       setIsSaving(false);
     }
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: c.bg }]} edges={['top']}>
-
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: c.bg }]} edges={['top', 'bottom']}>
+      {/* Native Back Header */}
+      <View style={[styles.header, { backgroundColor: c.card, borderBottomColor: c.border }]}>
+        <TouchableOpacity
+          onPress={() => navigation.goBack()}
+          style={[styles.backBtn, { backgroundColor: c.cardAlt }]}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="arrow-back" size={22} color={c.text} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: c.text }]}>Additional Details</Text>
+        <View style={{ width: 36 }} />
+      </View>
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
@@ -90,7 +113,7 @@ export default function AdditionalDetailsSettingsScreen() {
           keyboardShouldPersistTaps="handled"
         >
           <Text style={[styles.description, { color: c.textSecondary }]}>
-            Update the optional contact and registration details that were skipped during onboarding.
+            Update your contact and registration details anytime. Mobile number updates are saved directly without requiring OTP verification.
           </Text>
 
           {/* Contact Details Section */}
@@ -111,7 +134,14 @@ export default function AdditionalDetailsSettingsScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={[styles.label, { color: c.textSecondary }]}>Phone Number</Text>
+              <View style={styles.labelRow}>
+                <Text style={[styles.label, { color: c.textSecondary, marginBottom: 0 }]}>
+                  Mobile Number
+                </Text>
+                <Text style={[styles.optionalBadge, { color: c.textTertiary }]}>
+                  Optional • No OTP needed
+                </Text>
+              </View>
               <View style={[styles.phoneInputContainer, { backgroundColor: c.input, borderColor: c.borderMedium }]}>
                 <View style={[styles.phonePrefix, { borderRightColor: c.borderMedium }]}>
                   <Text style={[styles.phonePrefixText, { color: c.text }]}>+91</Text>
@@ -129,6 +159,9 @@ export default function AdditionalDetailsSettingsScreen() {
                   }}
                 />
               </View>
+              <Text style={[styles.helperText, { color: c.textTertiary }]}>
+                Leave blank to remove, or enter a 10-digit number. Saved directly without SMS/WhatsApp OTP.
+              </Text>
             </View>
 
             <View style={styles.inputGroup}>
@@ -139,6 +172,7 @@ export default function AdditionalDetailsSettingsScreen() {
                 placeholderTextColor={c.textTertiary}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                autoCorrect={false}
                 value={email}
                 onChangeText={setEmail}
               />
@@ -192,7 +226,6 @@ export default function AdditionalDetailsSettingsScreen() {
               </Text>
             </View>
           </View>
-
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -236,6 +269,25 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
   scrollContent: {
     padding: 20,
     paddingBottom: 40,
@@ -266,10 +318,25 @@ const styles = StyleSheet.create({
   inputGroup: {
     marginBottom: 16,
   },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  optionalBadge: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
   label: {
     fontSize: 13,
     fontWeight: '600',
     marginBottom: 8,
+  },
+  helperText: {
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 6,
   },
   input: {
     height: 52,

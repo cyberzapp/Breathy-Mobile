@@ -28,12 +28,19 @@ export default function SharedHeader({
 }: SharedHeaderProps) {
   const insets = useSafeAreaInsets();
   const profileStatus = useAuthStore((s) => s.profileStatus);
+  const session = useAuthStore((s) => s.session);
   const [activeMode, setActiveMode] = useState<'relax' | 'live'>('relax');
   const c = useColors();
   const resolved = useThemeStore((s) => s.resolved);
 
-  const profilePhotoUrl = profileStatus?.profile_photo_url;
-  const doctorInitial = profileStatus?.full_name?.charAt(0)?.toUpperCase() || 'D';
+  const googleAvatar =
+    (session?.user?.user_metadata?.avatar_url as string | undefined) ||
+    (session?.user?.user_metadata?.picture as string | undefined);
+  const profilePhotoUrl = profileStatus?.profile_photo_url || googleAvatar;
+  const doctorInitial =
+    profileStatus?.full_name?.charAt(0)?.toUpperCase() ||
+    (session?.user?.email?.charAt(0)?.toUpperCase()) ||
+    'D';
 
   return (
     <View style={[styles.headerContainer, { paddingTop: insets.top + 4, backgroundColor: c.headerBg, borderBottomColor: c.border }]}>

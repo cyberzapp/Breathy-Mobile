@@ -27,6 +27,7 @@ import { useColors } from '../hooks/useColors';
 import { isOnline } from '../services/offlineCacheService';
 import { Screen } from '../components/Screen';
 import { Logger } from '../utils/logger';
+import { formatDoctorPhone } from '../utils/phone';
 // ---------------------------------------------------------------------------
 // Interfaces for strict TypeScript safety
 // ---------------------------------------------------------------------------
@@ -39,6 +40,8 @@ interface DoctorProfile {
   full_name: string;
   prefix?: string;
   about?: string;
+  phone_no?: string | null;
+  email?: string | null;
   education?: any[];
   awards?: any[];
   memberships?: any[];
@@ -112,7 +115,15 @@ export default function ProfileScreen() {
 
   // Cast to our interface to fix 'any' types
   const profile = useAuthStore((s) => s.profileStatus) as DoctorProfile | null;
+  const session = useAuthStore((s) => s.session);
   const c = useColors();
+
+  const googleAvatar =
+    (session?.user?.user_metadata?.avatar_url as string | undefined) ||
+    (session?.user?.user_metadata?.picture as string | undefined);
+  const avatarUri = profile?.profile_photo_url || googleAvatar;
+  const displayEmail = profile?.email || '';
+  const displayPhone = profile?.phone_no ? formatDoctorPhone(profile.phone_no) : '';
 
   const [isEditing, setIsEditing] = useState(false);
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -220,9 +231,9 @@ export default function ProfileScreen() {
             activeOpacity={0.8}
             onPress={() => setActiveModal('profilePhoto')}
           >
-            {profile.profile_photo_url ? (
+            {avatarUri ? (
               <Image
-                source={{ uri: profile.profile_photo_url }}
+                source={{ uri: avatarUri }}
                 style={styles.avatar}
               />
             ) : (
@@ -309,7 +320,27 @@ export default function ProfileScreen() {
           </View>
         </View>
 
-        {/* ─── 3. About Me ─── */}
+        {/* ─── 3. Contact Details (Direct Mobile & Email, No OTP needed) ─── */}
+        <ProfileSection
+          title="Contact Details"
+          icon="call-outline"
+          isEditing={true}
+          onEdit={() => {
+            if (offline) {
+              setWarningMessage('Connect to the internet to update your contact details.');
+              return;
+            }
+            setActiveModal('personal');
+          }}
+        >
+          <KeyValueRow
+            label="Mobile Number"
+            value={displayPhone || 'Not added (tap edit to add)'}
+          />
+          <KeyValueRow label="Email" value={displayEmail || 'Not added'} />
+        </ProfileSection>
+
+        {/* ─── 4. About Me ─── */}
         <ProfileSection
           title="About Me"
           icon="person-outline"

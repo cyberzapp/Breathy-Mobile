@@ -21,11 +21,13 @@ import { useState } from 'react';
 import { useAuthStore } from '../store/authStore';
 import {
   updateProfileStepViaApi,
+  updateAdditionalDetails,
   submitProfileForReview,
   STEP_PERSONAL_DETAILS,
   STEP_EDUCATION_SPECIALIZATION,
   STEP_REGISTRATION_DOCUMENTS,
 } from '../services/profileService';
+import { normalizeDoctorPhone } from '../utils/phone';
 import { posthog } from '../config/posthog';
 
 export function useOnboardingSubmit() {
@@ -40,20 +42,33 @@ export function useOnboardingSubmit() {
       return false;
     }
 
+    const phoneCheck = normalizeDoctorPhone(form.phoneNo);
+    if (phoneCheck.error) {
+      setSubmitWarning(phoneCheck.error);
+      return false;
+    }
+
     setIsSubmitting(true);
     setSubmitError(null);
     setSubmitWarning(null);
     try {
       // ---------------------------------------------------------------
       // Step 1: Personal Details
-      // Web: await updateProfileStep('personal_details', personalData)
-      // personalData = { prefix, full_name, gender, experience_years, ... }
       // ---------------------------------------------------------------
       await updateProfileStepViaApi(STEP_PERSONAL_DETAILS, {
         full_name: form.fullName.trim(),
         gender: form.gender,
         experience_years: parseInt(form.experience, 10) || 0,
+        phone_no: phoneCheck.value,
       });
+
+      // Persist optional mobile number directly (no OTP required) so it is
+      // saved even if the step RPC only maps core personal fields.
+      if (form.phoneNo !== undefined) {
+        await updateAdditionalDetails({
+          phone_no: phoneCheck.value,
+        });
+      }
 
       // ---------------------------------------------------------------
       // Step 2: Education & Specialization
@@ -105,7 +120,7 @@ export function useOnboardingSubmit() {
       return true;
     } catch (e: any) {
       Logger.error('Onboarding submission failed', e, { source: 'useOnboardingSubmit' });
-      setSubmitError('Failed to save profile. Please try again later.');
+      setSubmitError(e?.message || 'Failed to save profile. Please try again later.');
       return false;
     } finally {
       setIsSubmitting(false);
